@@ -5,6 +5,7 @@
 import json
 from unittest.mock import MagicMock, patch
 
+from google.oauth2.credentials import Credentials as TokenCredentials
 import pytest
 
 from quantum_mechanic.core.workspace import Workspace
@@ -198,19 +199,28 @@ class TestCmdImport:
     @patch("quantum_mechanic.providers.gcp.auth.GCPAuthProvider.authenticate")
     def test_import_gcp_default(self, mock_auth, mock_default, state_with_ws, mock_console):
         # google.auth.default returns (credentials, project_id)
-        fake_cred = MagicMock()
-        fake_cred.service_account_email = "alice@example.iam.gserviceaccount.com"
-        fake_cred.token = "ya29.fake-token"
+        fake_cred = TokenCredentials(
+            token="ya29.fake-token",
+            refresh_token="refresh-token",
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id="client-id",
+            client_secret="client-secret",
+            quota_project_id="quota-project",
+            account="alice@example.com",
+        )
+        fake_cred.refresh = MagicMock()
         mock_default.return_value = (fake_cred, "my-project")
 
         cmd_import(state_with_ws, ["gcp", "--default"])
 
         mock_auth.assert_called_once()
         secret = mock_auth.call_args.args[0]
-        assert secret["method"] == "captured_token"
-        assert secret["access_token"] == "ya29.fake-token"
-        assert secret["captured_principal"] == "alice@example.iam.gserviceaccount.com"
+        assert secret["method"] == "authorized_user"
+        assert secret["authorized_user_info"]["refresh_token"] == "refresh-token"
+        assert secret["authorized_user_info"]["quota_project_id"] == "quota-project"
+        assert secret["captured_principal"] == "alice@example.com"
         assert secret["project_id"] == "my-project"
+        assert state_with_ws.workspace.list_credentials()[0].credential_type == "authorized_user"
 
     @patch("quantum_mechanic.providers.gcp.auth.GCPAuthProvider.authenticate")
     def test_import_gcp_keyfile(self, mock_auth, state_with_ws, mock_console):
@@ -483,6 +493,4 @@ class TestCmdLoot:
         
         panel = [c for c in calls if isinstance(c, Panel)][0]
         assert "Block Legacy Auth" in str(panel.title)
-
-
 

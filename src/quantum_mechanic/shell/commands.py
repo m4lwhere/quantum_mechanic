@@ -515,7 +515,7 @@ def _import_gcp(state: ShellState, opts: dict[str, str]) -> None:
             if not secret.get("project_id") and opts.get("project"):
                 secret["project_id"] = opts["project"]
             friendly = secret["captured_principal"]
-            cred_type = "captured_token"
+            cred_type = secret["method"]
         except Exception as e:
             console.print(f"  [red]✗[/red] Failed to capture GCP credential: {e}")
             console.print("  [dim]Ensure: `gcloud auth application-default login`[/dim]")
@@ -2880,18 +2880,19 @@ def _capture_azure_token() -> dict[str, Any]:
 
 
 def _capture_gcp_token() -> dict[str, Any]:
-    """Capture a GCP access token from local ADC state.
+    """Capture GCP credentials from local ADC state.
 
-    Returns a secret_data dict with method=captured_token. Raises on failure.
+    Ordinary user ADC is stored with its refresh information so google-auth
+    can renew access tokens. Other ADC types retain the static-token fallback.
 
     This is the ONLY place in production code that constructs
     google.auth.default(). It runs at import time, by explicit operator
-    consent, captured once. The result is persisted to the workspace as
-    a static token — at use time, the provider returns ONLY that stored
-    token, never re-resolving against local ADC state.
+    consent, captured once. At use time, the provider returns ONLY the
+    stored credential and never re-resolves against local ADC state.
     """
     import google.auth
     from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials as TokenCredentials
 
     live, project = google.auth.default(
         scopes=["https://www.googleapis.com/auth/cloud-platform"]
@@ -2902,6 +2903,18 @@ def _capture_gcp_token() -> dict[str, Any]:
         or getattr(live, "_account", None)
         or "unknown"
     )
+
+    if isinstance(live, TokenCredentials) and live.refresh_token:
+        user_info = json.loads(live.to_json())
+        if live.quota_project_id:
+            user_info["quota_project_id"] = live.quota_project_id
+        return {
+            "method": "authorized_user",
+            "authorized_user_info": user_info,
+            "captured_principal": captured_principal,
+            "project_id": project or "",
+        }
+
     return {
         "method": "captured_token",
         "access_token": live.token,

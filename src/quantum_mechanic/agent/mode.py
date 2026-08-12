@@ -356,7 +356,7 @@ def _cmd_import(extra_args: list[str], args: argparse.Namespace, workspace_dir: 
             friendly = secret_dict["captured_principal"]
             cred_id = ws.add_credential(
                 provider="gcp",
-                credential_type="captured_token",
+                credential_type=secret_dict["method"],
                 secret_data=secret,
                 friendly_name=friendly,
                 obtained_via="agent import",

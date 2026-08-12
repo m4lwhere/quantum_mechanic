@@ -16,6 +16,41 @@ def provider() -> GCPAuthProvider:
 
 
 class TestGCPAuthenticate:
+    def test_authenticate_authorized_user_refreshes_access_token(
+        self, provider: GCPAuthProvider
+    ) -> None:
+        """Authorized user credentials use google-auth's built-in refresh."""
+        creds = provider.authenticate({
+            "method": "authorized_user",
+            "authorized_user_info": {
+                "refresh_token": "refresh-token",
+                "client_id": "client-id",
+                "client_secret": "client-secret",
+            },
+            "project_id": "my-project",
+        })
+        response = MagicMock(
+            status=200,
+            data=json.dumps({
+                "access_token": "fresh-access-token",
+                "expires_in": 3600,
+            }).encode(),
+            headers={},
+        )
+        request = MagicMock(return_value=response)
+        headers = {}
+
+        creds.before_request(request, "GET", "https://example.test", headers)
+
+        assert headers["authorization"] == "Bearer fresh-access-token"
+        assert creds.project_id == "my-project"
+
+    def test_authenticate_authorized_user_missing_info(
+        self, provider: GCPAuthProvider
+    ) -> None:
+        with pytest.raises(ValueError, match="requires 'authorized_user_info'"):
+            provider.authenticate({"method": "authorized_user"})
+
     def test_authenticate_captured_token(self, provider: GCPAuthProvider) -> None:
         """Test authentication with captured_token method."""
         creds = provider.authenticate({
@@ -137,6 +172,23 @@ def test_imported_gcp_credential_not_substituted_by_local_adc():
         cred = provider.authenticate(secret_data)
         # The returned credential must carry the alice token, not impostor's identity
         assert getattr(cred, "token", None) == "ya29.fake-token-for-alice"
+
+
+def test_authorized_user_credential_not_substituted_by_local_adc():
+    """A stored refresh token never resolves local ADC at use time."""
+    secret_data = {
+        "method": "authorized_user",
+        "authorized_user_info": {
+            "refresh_token": "refresh-token-for-alice",
+            "client_id": "client-id",
+            "client_secret": "client-secret",
+        },
+    }
+
+    with patch("google.auth.default") as mock_default:
+        GCPAuthProvider().authenticate(secret_data)
+
+    mock_default.assert_not_called()
 
 
 def test_gcp_method_default_in_stored_secret_raises():

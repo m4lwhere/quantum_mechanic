@@ -50,6 +50,8 @@ class GCPAuthProvider(AuthProvider):
 
         Args:
             secret_data: Must contain one of:
+                - {"method": "authorized_user",
+                   "authorized_user_info": {...}} — refreshable user ADC
                 - {"method": "captured_token",
                    "access_token": "ya29...."} — token captured at import time
                 - {"method": "service_account_file",
@@ -62,7 +64,7 @@ class GCPAuthProvider(AuthProvider):
         NOTE: {"method": "default"} is REFUSED. That value referenced local
         gcloud ADC state at use-time and silently substituted whoever was
         currently logged in — a credential-isolation bug. Re-import via
-        `import gcp --default` to capture the token at import time.
+        `import gcp --default` to capture the credential material at import time.
 
         Returns:
             Google auth Credentials object.
@@ -77,7 +79,7 @@ class GCPAuthProvider(AuthProvider):
             raise ValueError(
                 "GCP credential has method='default' which references local "
                 "gcloud ADC state. Re-import via `import gcp --default` to "
-                "capture the token at import time."
+                "capture the credential material at import time."
             )
 
         if method == "":
@@ -91,7 +93,7 @@ class GCPAuthProvider(AuthProvider):
             token = secret_data.get("access_token")
             if not token:
                 raise ValueError("GCP captured_token method requires 'access_token'")
-            
+
             from datetime import UTC, datetime, timedelta
             # Provide an arbitrary future expiry so Google SDK clients don't
             # attempt to automatically refresh this static token.
@@ -103,8 +105,19 @@ class GCPAuthProvider(AuthProvider):
                         "and has expired. Please run `import gcp --default` again to capture "
                         "a fresh token."
                     )
-            
+
             cred = StaticTokenCredentials(token, expiry=future_expiry)
+            if "project_id" in secret_data:
+                cred.project_id = secret_data["project_id"]
+            return cred
+
+        if method == "authorized_user":
+            user_info = secret_data.get("authorized_user_info")
+            if not user_info:
+                raise ValueError(
+                    "GCP authorized_user method requires 'authorized_user_info'"
+                )
+            cred = TokenCredentials.from_authorized_user_info(user_info)
             if "project_id" in secret_data:
                 cred.project_id = secret_data["project_id"]
             return cred
@@ -141,7 +154,7 @@ class GCPAuthProvider(AuthProvider):
 
         raise ValueError(
             f"Unknown GCP auth method: {method}. "
-            f"Use: default, service_account_file, service_account_info, access_token"
+            f"Use: authorized_user, service_account_file, service_account_info, access_token"
         )
 
     def whoami(self, session: Any) -> WhoAmIResult:
